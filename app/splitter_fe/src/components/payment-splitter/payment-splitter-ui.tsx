@@ -7,8 +7,13 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ellipsify } from '@/lib/utils'
 import { usePaymentSplitterProgram, usePaymentSplitterAccount, Receiver } from './payment-splitter-data-access'
+import { useZkPaymentSplitterProgram, useZkPaymentSplitterAccount } from './payment-splitter-zk-data-access'
 import { useWallet } from '@solana/wallet-adapter-react'
-import { Trash2 } from 'lucide-react'
+import { Trash2, Shield, Info } from 'lucide-react'
+import { PrivacyBadge } from './PrivacyBadge'
+import { PrivatePaymentForm } from './PrivatePaymentForm'
+import { ReceiverStorage } from '@/lib/storage/receiver-storage'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 
 export function PaymentSplitterCreate() {
   const { initialize } = usePaymentSplitterProgram()
@@ -136,6 +141,7 @@ export function PaymentSplitterCreate() {
 
 export function PaymentSplitterList() {
   const { accounts, getProgramAccount } = usePaymentSplitterProgram()
+  const { zkAccounts } = useZkPaymentSplitterProgram()
 
   if (getProgramAccount.isLoading) {
     return <span className="loading loading-spinner loading-lg"></span>
@@ -147,14 +153,32 @@ export function PaymentSplitterList() {
       </div>
     )
   }
+  
+  const publicSplitters = accounts.data || []
+  const zkSplitters = zkAccounts.data || []
+  const totalSplitters = publicSplitters.length + zkSplitters.length
+  
   return (
     <div className={'space-y-6'}>
-      {accounts.isLoading ? (
+      {accounts.isLoading || zkAccounts.isLoading ? (
         <span className="loading loading-spinner loading-lg"></span>
-      ) : accounts.data?.length ? (
+      ) : totalSplitters > 0 ? (
         <div className="grid gap-4">
-          {accounts.data?.map((account) => (
-            <PaymentSplitterCard key={account.publicKey.toString()} account={account.publicKey} />
+          {/* Public splitters */}
+          {publicSplitters.map((account) => (
+            <PaymentSplitterCard 
+              key={account.publicKey.toString()} 
+              account={account.publicKey}
+              isZk={false}
+            />
+          ))}
+          {/* ZK splitters */}
+          {zkSplitters.map((account) => (
+            <PaymentSplitterCard 
+              key={account.publicKey.toString()} 
+              account={account.publicKey}
+              isZk={true}
+            />
           ))}
         </div>
       ) : (
@@ -167,11 +191,16 @@ export function PaymentSplitterList() {
   )
 }
 
-function PaymentSplitterCard({ account }: { account: PublicKey }) {
-  const { accountQuery, receivePayment, sendPayment } = usePaymentSplitterAccount({ account })
+function PaymentSplitterCard({ account, isZk }: { account: PublicKey; isZk: boolean }) {
+  const publicHooks = usePaymentSplitterAccount({ account })
+  const zkHooks = useZkPaymentSplitterAccount({ account })
   const { publicKey } = useWallet()
   const [paymentAmount, setPaymentAmount] = useState('')
+  const [showPrivatePayment, setShowPrivatePayment] = useState(false)
 
+  // Use appropriate hooks based on type
+  const { accountQuery, receivePayment, sendPayment } = isZk ? zkHooks : publicHooks
+  
   const data = accountQuery.data
   const isAuthority = publicKey && data && publicKey.equals(data.authority)
   const escrowBalance = data ? Number(data.totalReceived) - Number(data.totalDistributed) : 0
@@ -187,9 +216,21 @@ function PaymentSplitterCard({ account }: { account: PublicKey }) {
   return accountQuery.isLoading ? (
     <span className="loading loading-spinner loading-lg"></span>
   ) : data ? (
-    <Card>
+    <Card className={isZk ? "border-primary/20" : ""}>
       <CardHeader>
-        <CardTitle>Payment Splitter</CardTitle>
+        <CardTitle className="flex items-center justify-between">
+          <span className="flex items-center gap-2">
+            {isZk && <Shield className="h-5 w-5 text-primary" />}
+            Payment Splitter
+          </span>
+          {isZk && data && 'privacyConfig' in data && (
+            <PrivacyBadge 
+              privacyMode={(data as any).privacyConfig.mode} 
+              decryptionMode={(data as any).privacyConfig.decryptionMode}
+              size="sm"
+            />
+          )}
+        </CardTitle>
         <CardDescription>
           <div className="space-y-1">
             <div>Account: <ExplorerLink path={`account/${account}`} label={ellipsify(account.toString())} /></div>
@@ -221,44 +262,94 @@ function PaymentSplitterCard({ account }: { account: PublicKey }) {
         <div>
           <h4 className="text-sm font-medium mb-2">Receivers</h4>
           <div className="space-y-1">
-            {data.receivers.map((receiver, index) => (
-              <div key={index} className="flex justify-between text-sm">
-                <ExplorerLink
-                  path={`account/${receiver.address}`}
-                  label={ellipsify(receiver.address.toString())}
-                />
-                <span>{((receiver.share / 10000) * 100).toFixed(2)}%</span>
-              </div>
-            ))}
+            {data.receivers.map((receiver, index) => {
+              // Handle both public and ZK receiver types
+              const isPublicReceiver = 'address' in receiver
+              return (
+                <div key={index} className="flex justify-between text-sm">
+                  {isPublicReceiver ? (
+                    <>
+                      <ExplorerLink
+                        path={`account/${receiver.address}`}
+                        label={ellipsify(receiver.address.toString())}
+                      />
+                      <span>{((receiver.share / 10000) * 100).toFixed(2)}%</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-muted-foreground flex items-center gap-1">
+                        <Shield className="h-3 w-3" />
+                        Hidden Receiver {index + 1}
+                      </span>
+                      <span className="text-muted-foreground">Hidden</span>
+                    </>
+                  )}
+                </div>
+              )
+            })}
           </div>
         </div>
 
         <div className="space-y-2">
-          <div className="flex gap-2">
-            <Input
-              type="number"
-              placeholder="Amount to send"
-              value={paymentAmount}
-              onChange={(e) => setPaymentAmount(e.target.value)}
-              className="flex-1"
-            />
-            <Button
-              onClick={handleReceivePayment}
-              disabled={!paymentAmount || receivePayment.isPending}
-            >
-              Send Payment
-            </Button>
-          </div>
+          {isZk ? (
+            <>
+              <div className="flex gap-2">
+                <Button
+                  onClick={() => setShowPrivatePayment(!showPrivatePayment)}
+                  variant={showPrivatePayment ? "default" : "outline"}
+                  className="flex items-center gap-2"
+                >
+                  <Shield className="h-4 w-4" />
+                  {showPrivatePayment ? "Hide Private Payment" : "Send Private Payment"}
+                </Button>
+              </div>
+              
+              {showPrivatePayment && (
+                <PrivatePaymentForm
+                  account={account}
+                  onSuccess={() => setShowPrivatePayment(false)}
+                />
+              )}
+            </>
+          ) : (
+            <div className="flex gap-2">
+              <Input
+                type="number"
+                placeholder="Amount to send"
+                value={paymentAmount}
+                onChange={(e) => setPaymentAmount(e.target.value)}
+                className="flex-1"
+              />
+              <Button
+                onClick={handleReceivePayment}
+                disabled={!paymentAmount || receivePayment.isPending}
+              >
+                Send Payment
+              </Button>
+            </div>
+          )}
 
           {isAuthority && escrowBalance > 0 && (
-            <Button
-              onClick={() => sendPayment.mutateAsync()}
-              disabled={sendPayment.isPending}
-              className="w-full"
-              variant="outline"
-            >
-              Distribute Payments {sendPayment.isPending && '...'}
-            </Button>
+            <>
+              {isZk && (
+                <Alert className="mb-2">
+                  <Info className="h-4 w-4" />
+                  <AlertDescription>
+                    {ReceiverStorage.getReceivers(account.toString()) 
+                      ? "Receiver addresses found in local storage ✓" 
+                      : "⚠️ Receiver addresses not found. Distribution will fail without stored receiver mappings."}
+                  </AlertDescription>
+                </Alert>
+              )}
+              <Button
+                onClick={() => sendPayment.mutateAsync()}
+                disabled={sendPayment.isPending || (isZk && !ReceiverStorage.getReceivers(account.toString()))}
+                className="w-full"
+                variant="outline"
+              >
+                Distribute Payments {sendPayment.isPending && '...'}
+              </Button>
+            </>
           )}
         </div>
       </CardContent>

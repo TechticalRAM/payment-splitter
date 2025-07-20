@@ -44,7 +44,7 @@ pub struct InitializeZk<'info> {
         init,
         payer = authority,
         token::mint = token_mint,
-        token::authority = escrow_account,
+        token::authority = zk_payment_splitter,
         seeds = [ESCROW_SEED, zk_payment_splitter.key().as_ref()],
         bump
     )]

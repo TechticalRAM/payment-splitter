@@ -47,14 +47,13 @@ pub fn handler<'info>(
     ctx: Context<'_, '_, 'info, 'info, DistributePrivate<'info>>,
     params: DistributePrivateParams,
 ) -> Result<()> {
-    let zk_splitter = &mut ctx.accounts.zk_payment_splitter;
     let clock = Clock::get()?;
     
     // Check if distribution is allowed based on decryption mode
-    match zk_splitter.decryption_mode {
+    match ctx.accounts.zk_payment_splitter.decryption_mode {
         DecryptionMode::Authority => {
             require!(
-                ctx.accounts.authority.key() == zk_splitter.authority,
+                ctx.accounts.authority.key() == ctx.accounts.zk_payment_splitter.authority,
                 ErrorCode::InvalidDecryptionAuthority
             );
             require!(
@@ -64,13 +63,13 @@ pub fn handler<'info>(
         }
         DecryptionMode::Threshold => {
             require!(
-                params.decryption_shares.len() >= zk_splitter.decryption_threshold as usize,
+                params.decryption_shares.len() >= ctx.accounts.zk_payment_splitter.decryption_threshold as usize,
                 ErrorCode::InsufficientDecryptionShares
             );
         }
         DecryptionMode::Timelock => {
             let timelock_expired = clock.unix_timestamp >= 
-                zk_splitter.total_received.try_into().unwrap_or(i64::MAX)
+                ctx.accounts.zk_payment_splitter.total_received.try_into().unwrap_or(i64::MAX)
                     .saturating_add(crate::constants::TIMELOCK_DURATION);
             require!(
                 timelock_expired,
@@ -86,20 +85,26 @@ pub fn handler<'info>(
     // Process remaining accounts as receiver token accounts
     let receiver_accounts = &ctx.remaining_accounts;
     require!(
-        receiver_accounts.len() == zk_splitter.receivers.len(),
+        receiver_accounts.len() == ctx.accounts.zk_payment_splitter.receivers.len(),
         ErrorCode::IncorrectReceiverAccounts
     );
     
     // Calculate and distribute payments
     let mut total_distributed = 0u64;
     
-    for (i, receiver) in zk_splitter.receivers.iter().enumerate() {
+    // Store values we need from zk_splitter before the loop
+    let authority = ctx.accounts.zk_payment_splitter.authority;
+    let token_mint = ctx.accounts.zk_payment_splitter.token_mint;
+    let bump = ctx.accounts.zk_payment_splitter.bump;
+    let receivers_count = ctx.accounts.zk_payment_splitter.receivers.len();
+    
+    for (i, receiver) in ctx.accounts.zk_payment_splitter.receivers.iter().enumerate() {
         let receiver_account = &receiver_accounts[i];
         
         // Verify receiver account
         let receiver_token_account = Account::<TokenAccount>::try_from(receiver_account)?;
         require!(
-            receiver_token_account.mint == zk_splitter.token_mint,
+            receiver_token_account.mint == token_mint,
             ErrorCode::InvalidTokenMint
         );
         
@@ -116,9 +121,9 @@ pub fn handler<'info>(
         // Create transfer instruction with PDA signer
         let splitter_seeds = &[
             ZK_PAYMENT_SPLITTER_SEED,
-            zk_splitter.authority.as_ref(),
-            zk_splitter.token_mint.as_ref(),
-            &[zk_splitter.bump],
+            authority.as_ref(),
+            token_mint.as_ref(),
+            &[bump],
         ];
         
         token::transfer(
@@ -127,7 +132,7 @@ pub fn handler<'info>(
                 Transfer {
                     from: ctx.accounts.escrow_account.to_account_info(),
                     to: receiver_account.to_account_info(),
-                    authority: ctx.accounts.escrow_account.to_account_info(),
+                    authority: ctx.accounts.zk_payment_splitter.to_account_info(),
                 },
                 &[splitter_seeds],
             ),
@@ -140,6 +145,7 @@ pub fn handler<'info>(
     }
     
     // Update state
+    let zk_splitter = &mut ctx.accounts.zk_payment_splitter;
     zk_splitter.total_distributed = zk_splitter
         .total_distributed
         .checked_add(total_distributed)
@@ -148,10 +154,10 @@ pub fn handler<'info>(
     // Update encrypted total (simplified - in production would use proper decryption)
     // For now, we'll update the plaintext total
     
-    msg!("Distributed {} tokens to {} receivers", total_distributed, zk_splitter.receivers.len());
+    msg!("Distributed {} tokens to {} receivers", total_distributed, receivers_count);
     emit!(PaymentDistributed {
         amount: total_distributed,
-        receivers_count: zk_splitter.receivers.len() as u8,
+        receivers_count: receivers_count as u8,
         total_distributed: zk_splitter.total_distributed,
     });
     

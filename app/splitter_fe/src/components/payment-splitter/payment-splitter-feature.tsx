@@ -4,7 +4,8 @@ import { ExplorerLink } from '@/components/cluster/cluster-ui'
 import { AppHero } from '@/components/app-hero'
 import { ellipsify } from '@/lib/utils'
 import { usePaymentSplitterProgram } from './payment-splitter-data-access'
-import { PaymentSplitterCreate, PaymentSplitterList } from './payment-splitter-ui'
+import { PaymentSplitterList } from './payment-splitter-ui'
+import { PaymentSplitterZkCreate } from './PaymentSplitterZkCreate'
 
 export default function PaymentSplitterFeature() {
   const { publicKey } = useWallet()
@@ -15,13 +16,13 @@ export default function PaymentSplitterFeature() {
       <AppHero
         title="Payment Splitter"
         subtitle={
-          'Create a payment splitter to automatically distribute SPL token payments among multiple receivers based on predefined shares. Perfect for revenue sharing, team payments, and automated distributions.'
+          'Create a payment splitter to automatically distribute SPL token payments among multiple receivers. Now with optional privacy features using zero-knowledge proofs to hide amounts and receivers.'
         }
       >
         <p className="mb-6">
           <ExplorerLink path={`account/${programId}`} label={ellipsify(programId.toString())} />
         </p>
-        <PaymentSplitterCreate />
+        <PaymentSplitterZkCreate />
       </AppHero>
       <PaymentSplitterList />
     </div>
