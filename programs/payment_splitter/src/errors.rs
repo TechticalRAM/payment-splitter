@@ -26,4 +26,24 @@ pub enum ErrorCode {
     InvalidTokenMint,
     #[msg("Invalid escrow account")]
     InvalidEscrowAccount,
+    #[msg("Invalid public key for ElGamal encryption")]
+    InvalidPublicKey,
+    #[msg("Invalid ciphertext")]
+    InvalidCiphertext,
+    #[msg("Invalid zero-knowledge proof")]
+    InvalidProof,
+    #[msg("Amount out of allowed range")]
+    AmountOutOfRange,
+    #[msg("Decryption failed")]
+    DecryptionFailed,
+    #[msg("Invalid stealth address")]
+    InvalidStealthAddress,
+    #[msg("Insufficient decryption shares")]
+    InsufficientDecryptionShares,
+    #[msg("Privacy mode mismatch")]
+    PrivacyModeMismatch,
+    #[msg("Timelock not expired")]
+    TimelockNotExpired,
+    #[msg("Invalid decryption authority")]
+    InvalidDecryptionAuthority,
 }
